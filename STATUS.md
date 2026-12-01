@@ -4,7 +4,7 @@
 > document links here and must not duplicate status text.
 > Agents: read this first, then [AGENTS.md](AGENTS.md) for working rules.
 
-- **last-updated:** 2026-11-19
+- **last-updated:** 2026-11-27
 - **Web-Stack version:** v1.1.4-equivalent (tags up to `v1.0.3`; see ACCESS.md
   versioning for the detail history)
 - **APK (GPL-3.0 subtree `airplay-receiver/`):** v1.0.4 — live on

@@ -38,6 +38,17 @@ const AIRPLAY_APK_SHA256 =
 /** AirPlay device name advertised via mDNS — must match the app. */
 const AIRPLAY_DEVICE_NAME = "StreamCaster TV";
 
+/** Tiny UA sniff — only used to pick the right first-run path. */
+function isFireTV(): boolean {
+  const ua = navigator.userAgent || "";
+  return /Silk/i.test(ua) || /FireTV|AFT[A-Z0-9]/i.test(ua) || /KF[A-Z]{2,}WI/i.test(ua);
+}
+function isIOS(): boolean {
+  const ua = navigator.userAgent || "";
+  return /iPhone|iPad|iPod/i.test(ua) ||
+    (/Macintosh/i.test(ua) && "ontouchend" in document);
+}
+
 /** Holds the cleanup for the /browse postMessage listener while connected. */
 let browseCleanup: (() => void) | null = null;
 
@@ -89,7 +100,7 @@ let phase: Phase = "home";
 /** Set while we tear down on purpose so `closed` does not flash an error. */
 let closingQuietly = false;
 
-const statusMsg = el("div", { class: "status-msg" });
+const statusMsg = el("div", { class: "status-msg", role: "status", "aria-live": "polite" });
 
 // --------------------------------------------------------------------- router
 
@@ -104,49 +115,78 @@ function renderHome(prefill = "", autoConnect = false): void {
   connChip.textContent = "offline";
   connChip.className = "chip";
 
-  view.replaceChildren(
-    el(
-      "div",
-      { class: "card" },
-      el("h2", {}, "Pair with your TV"),
-      el("p", { class: "sub" }, "Open streamcaster receiver on your TV browser, then enter the 6-character code it shows."),
-      el("input", {
-        class: "code",
-        type: "text",
-        inputmode: "latin",
-        maxlength: "6",
-        placeholder: "······",
-        id: "code-input",
-        value: prefill,
-        autocomplete: "off",
-        autocorrect: "off",
-        autocapitalize: "characters",
-      }),
+  // Fire TV (Silk) visitors get a one-tap install path instead of the pairing
+  // UI — nothing else is usable on the TV itself, so don't make them wade
+  // through it.
+  if (isFireTV()) {
+    view.replaceChildren(
       el(
         "div",
-        { class: "row" },
-        el("button", { class: "primary big", id: "connect-btn" }, "Connect")
+        { class: "card" },
+        el("h2", {}, "Install the AirPlay receiver"),
+        el(
+          "p",
+          { class: "sub" },
+          "This page is only for installing the free receiver app on this Fire TV. After that, mirroring happens from your iPhone — no more typing here."
+        )
       ),
-      statusMsg
-    ),
+      buildAirPlayCard()
+    );
+    return;
+  }
+
+  const pairCard = el(
+    "div",
+    { class: "card" },
+    el("h2", {}, "Pair with your TV"),
+    el("p", { class: "sub" }, "Open streamcaster receiver on your TV browser, then enter the 6-character code it shows."),
+    el("input", {
+      class: "code",
+      type: "text",
+      inputmode: "latin",
+      maxlength: "6",
+      placeholder: "······",
+      id: "code-input",
+      "aria-label": "Room code",
+      value: prefill,
+      autocomplete: "off",
+      autocorrect: "off",
+      autocapitalize: "characters",
+    }),
     el(
       "div",
-      { class: "card" },
-      el("h2", {}, "No receiver open yet?"),
-      el("p", { class: "sub" }, "On your TV, Fire Stick (Silk browser), Echo Show or any browser, open:"),
-      el(
-        "p",
-        { style: "word-break: break-all; font-size: 13px; color: var(--accent-2);" },
-        location.origin + "/r/"
-      ),
-      el(
-        "p",
-        { class: "sub" },
-        "It shows a code and a QR. Scan the QR with your phone camera to skip typing."
-      )
+      { class: "row" },
+      el("button", { class: "primary big", id: "connect-btn" }, "Connect")
     ),
-    buildAirPlayCard()
+    statusMsg
   );
+
+  const noReceiverCard = el(
+    "div",
+    { class: "card" },
+    el("h2", {}, "No receiver open yet?"),
+    el("p", { class: "sub" }, "On your TV, Fire Stick (Silk browser), Echo Show or any browser, open:"),
+    el(
+      "p",
+      { style: "word-break: break-all; font-size: 13px; color: var(--accent-2);" },
+      location.origin + "/r/"
+    ),
+    el(
+      "p",
+      { class: "sub" },
+      "It shows a code and a QR. Scan the QR with your phone camera to skip typing."
+    )
+  );
+
+  const airplayCard = buildAirPlayCard();
+
+  // iPhone visitors: AirPlay is the only working screen-mirror path, so lead
+  // with it; web pairing stays available below for URL casting.
+  if (isIOS()) {
+    view.replaceChildren(airplayCard, pairCard, noReceiverCard);
+  } else {
+    view.replaceChildren(pairCard, noReceiverCard, airplayCard);
+  }
 
   const input = document.getElementById("code-input") as HTMLInputElement;
   const btn = document.getElementById("connect-btn") as HTMLButtonElement;
@@ -181,7 +221,7 @@ function buildAirPlayCard(): HTMLElement {
   const displayUrl = location.host + "/apk";
   const copyUrl = location.origin + "/apk";
 
-  const copyBtn = el("button", { class: "ghost small", type: "button" }, "Copy URL");
+  const copyBtn = el("button", { class: "ghost small", type: "button", "aria-label": "Copy APK URL" }, "Copy URL");
   copyBtn.addEventListener("click", () => {
     const done = (): void => {
       copyBtn.textContent = "Copied ✓";
@@ -198,7 +238,7 @@ function buildAirPlayCard(): HTMLElement {
 
   const download = el(
     "a",
-    { class: "primary big block", href: AIRPLAY_APK_URL, rel: "noopener" },
+    { class: "primary big block", href: location.origin + "/apk", rel: "noopener" },
     "⬇ Download APK for Fire TV"
   );
 
@@ -341,10 +381,10 @@ function buildBrowseCard(now: HTMLElement): HTMLElement {
     placeholder: "https://aniworld.to/… (any streaming site)",
   }) as HTMLInputElement;
   const openBtn = el("button", { class: "primary", id: "browse-open", type: "button" }, "Open");
-  const backBtn = el("button", { class: "nav-btn", id: "browse-back", type: "button", title: "Back" }, "←");
-  const fwdBtn = el("button", { class: "nav-btn", id: "browse-fwd", type: "button", title: "Forward" }, "→");
-  const reloadBtn = el("button", { class: "nav-btn", id: "browse-reload", type: "button", title: "Reload" }, "⟳");
-  const starBtn = el("button", { class: "nav-btn", id: "browse-star", type: "button", title: "Bookmark this page" }, "☆");
+  const backBtn = el("button", { class: "nav-btn", id: "browse-back", type: "button", title: "Back", "aria-label": "Back" }, "←");
+  const fwdBtn = el("button", { class: "nav-btn", id: "browse-fwd", type: "button", title: "Forward", "aria-label": "Forward" }, "→");
+  const reloadBtn = el("button", { class: "nav-btn", id: "browse-reload", type: "button", title: "Reload", "aria-label": "Reload" }, "⟳");
+  const starBtn = el("button", { class: "nav-btn", id: "browse-star", type: "button", title: "Bookmark this page", "aria-label": "Bookmark this page" }, "☆");
   const adNote = el("span", { class: "ad-note", id: "browse-blocked" });
   const bmList = el("div", { class: "bm-list", id: "bm-list" });
 
@@ -505,7 +545,7 @@ function buildBrowseCard(now: HTMLElement): HTMLElement {
       { class: "sub" },
       "For sites where paste-and-extract fails (AniWorld and similar): open the page inside StreamCaster, navigate to your episode and press play. The real video URL is captured and offered below to cast."
     ),
-    el("div", { class: "browser-bar" }, urlInput, openBtn),
+    el("div", { class: "browse-bar" }, urlInput, openBtn),
     el("div", { class: "nav-row" }, backBtn, fwdBtn, reloadBtn, starBtn, adNote),
     iframe,
     bmList,
@@ -539,7 +579,7 @@ function renderWaiting(): void {
   connChip.textContent = "waiting";
   connChip.className = "chip warn";
 
-  const changeBtn = el("button", { class: "ghost small", id: "change-code-btn" }, "Enter a different code");
+  const changeBtn = el("button", { class: "ghost small", id: "change-code-btn", "aria-label": "Enter a different room code" }, "Enter a different code");
   changeBtn.addEventListener("click", () => {
     teardown();
     renderHome(code);
@@ -589,6 +629,7 @@ function renderConnected(): void {
     type: "url",
     placeholder: "https://…/video.mp4 or .m3u8 — or paste any page URL",
     id: "url-input",
+    "aria-label": "Website URL",
   }) as HTMLInputElement;
   const castUrlBtn = el("button", { class: "primary", id: "cast-url-btn" }, "Cast URL");
   const extractBtn = el("button", { id: "extract-btn" }, "Extract from page");
@@ -696,8 +737,10 @@ function renderConnected(): void {
       "div",
       { class: "card" },
       el("h2", {}, "Sources"),
-      el("p", { class: "sub" }, "Local files travel over your Wi-Fi (WebRTC). Screen mirroring needs Android/desktop Chrome."),
-      el("div", { class: "actions" }, fileBtn, mirrorBtn, cameraBtn, subBtn)
+      el("p", { class: "sub" }, isIOS()
+        ? "On iPhone, use AirPlay (see above) for screen mirroring. Local files travel over your Wi-Fi (WebRTC)."
+        : "Local files travel over your Wi-Fi (WebRTC). Screen mirroring needs Android/desktop Chrome."),
+      el("div", { class: "actions" }, ...(isIOS() ? [fileBtn, subBtn] : [fileBtn, mirrorBtn, cameraBtn, subBtn]))
     ),
     browseCard,
     el(
